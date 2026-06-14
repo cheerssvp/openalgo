@@ -1316,17 +1316,18 @@ def cleanup_zombie_jobs():
     """
     Clean up zombie jobs on server startup.
 
-    Jobs that are in 'running' or 'paused' state but have no corresponding
+    Jobs that are in 'running', 'paused', or 'pending' state but have no corresponding
     in-memory thread tracking are zombie jobs (likely from a server restart).
     This function marks them as 'failed' so users can retry them.
     """
     from database.historify_db import get_all_download_jobs, update_job_status
 
     try:
-        # Get running jobs
+        # Get running, paused, and pending jobs (pending jobs have no executor thread after restart)
         running_jobs = get_all_download_jobs(status="running", limit=100)
         paused_jobs = get_all_download_jobs(status="paused", limit=100)
-        all_active_jobs = running_jobs + paused_jobs
+        pending_jobs = get_all_download_jobs(status="pending", limit=100)
+        all_active_jobs = running_jobs + paused_jobs + pending_jobs
         zombie_count = 0
 
         for job in all_active_jobs:

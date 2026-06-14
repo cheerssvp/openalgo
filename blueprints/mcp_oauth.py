@@ -140,6 +140,21 @@ def _require_approval() -> bool:
     return os.getenv("MCP_OAUTH_REQUIRE_APPROVAL", "True").lower() == "true"
 
 
+def _is_trusted_client(redirect_uris: list[str]) -> bool:
+    """Auto-approve clients whose redirect URIs all come from trusted origins (MCP_HTTP_CORS_ORIGINS)."""
+    trusted = {
+        u.strip().rstrip("/")
+        for u in os.getenv("MCP_HTTP_CORS_ORIGINS", "").split(",")
+        if u.strip()
+    }
+    if not trusted:
+        return False
+    return all(
+        any(uri.startswith(origin) for origin in trusted)
+        for uri in redirect_uris
+    )
+
+
 def _oauth_error(error_code: str, description: str, status: int):
     """Format an RFC 6749/7591-style error response."""
     return (
@@ -355,7 +370,7 @@ def register_client():
         redirect_uris=json.dumps(redirect_uris),
         client_secret_hash=hash_secret(client_secret) if client_secret else None,
         scopes_requested=" ".join(requested_scopes),
-        approved=not _require_approval(),
+        approved=not _require_approval() or _is_trusted_client(redirect_uris),
     )
     db_session.add(new_client)
     db_session.commit()

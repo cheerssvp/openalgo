@@ -492,7 +492,12 @@ class BrokerData:
                     response = get_api_response(endpoint, self.auth_token)
 
                     if response.get("s") != "ok":
-                        error_msg = response.get("message", "Unknown error")
+                        error_msg = response.get("message") or response.get("s") or "Unknown error"
+                        if response.get("s") == "no_data":
+                            logger.debug(f"No data for chunk {chunk_start} to {chunk_end}, skipping")
+                            retry_count = 0
+                            current_start = current_end + pd.Timedelta(days=1)
+                            continue
                         logger.error(f"Error for chunk {chunk_start} to {chunk_end}: {error_msg}")
 
                         if retry_count < max_retries:
