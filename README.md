@@ -29,7 +29,7 @@ Every surface above runs on the same Sandbox engine (₹1 Crore sandbox capital,
 
 ## Video Tutorial
 
-[![What is OpenAlgo](https://img.youtube.com/vi/LhbXWlUtCcM/0.jpg)](https://www.youtube.com/watch?v=LhbXWlUtCcM)
+[![What is OpenAlgo](https://img.youtube.com/vi/S5myMo9WUdQ/0.jpg)](https://www.youtube.com/watch?v=S5myMo9WUdQ)
 
 ## Quick Links
 
@@ -51,6 +51,7 @@ Every surface above runs on the same Sandbox engine (₹1 Crore sandbox capital,
 - 5paisa (Standard + XTS)
 - AliceBlue
 - AngelOne
+- Arrow
 - Compositedge
 - Definedge
 - Delta Exchange
@@ -252,7 +253,7 @@ Receive your strategy alerts directly to **Telegram** for all platforms.
 ### Frontend
 - **React 19** - UI library
 - **TypeScript** - Type-safe JavaScript
-- **Vite 7** - Fast build tool
+- **Vite 8** - Fast build tool powered by Rolldown
 - **Tailwind CSS 4** - Utility-first CSS framework
 - **shadcn/ui** - Component library built on Radix UI
 - **TanStack Query** - Server state management
@@ -308,7 +309,7 @@ OpenAlgo is part of a larger open-source trading ecosystem:
 - **Disk**: 1GB
 - **CPU**: 1 vCPU
 - **Python**: 3.11, 3.12, 3.13, or 3.14
-- **Node.js**: 20+ (for frontend development)
+- **Node.js**: 20.20+, 22.22+, or 24.13+ (for frontend development)
 
 ### Quick Start with UV
 
