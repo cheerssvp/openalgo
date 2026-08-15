@@ -1,5 +1,5 @@
 import { ChevronDown, RefreshCw, Search } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -11,9 +11,12 @@ import {
 import { Input } from '@/components/ui/input'
 import { CHART_TYPE_GROUPS, CHART_TYPES, chartTypeIcon } from '@/lib/trading/chartTypes'
 import type { IntervalGroup } from '@/lib/trading/intervals'
+import { lotInfoText } from '@/lib/trading/legend'
 import {
   type CtxItem,
-  type SearchRow,
+  type DrawSelection,
+  type DrawStats,
+  type IndicatorSettingsRequest,
   type SymbolView,
   type TerminalCallbacks,
   TradingTerminal,
@@ -21,8 +24,12 @@ import {
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
+import { DrawingStyleBar } from './DrawingStyleBar'
+import { DrawingTextDialog, type TextRequest } from './DrawingTextDialog'
+import { IndicatorSettingsDialog } from './IndicatorSettingsDialog'
+import { SymbolSearchDialog } from './SymbolSearchDialog'
 
-/** TradingView-style camera (screenshot) glyph. */
+/** Camera (screenshot) glyph. */
 function CameraIcon({ className }: { className?: string }) {
   return (
     <svg
@@ -39,22 +46,69 @@ function CameraIcon({ className }: { className?: string }) {
   )
 }
 
+const glyph = {
+  fill: 'none' as const,
+  stroke: 'currentColor',
+  strokeWidth: 1.7,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+}
+
+function IndicatorIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" {...glyph} className={className} aria-hidden="true">
+      <path d="M3 16.5l4-7 3.5 3.5L14 5l3.5 5.5L21 8" />
+    </svg>
+  )
+}
+
+function PencilIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" {...glyph} className={className} aria-hidden="true">
+      <path d="M4 20.5h4L20 8.5a2.4 2.4 0 0 0-3.4-3.4L4.5 17z" />
+      <path d="M15.5 6.5 18.5 9.5" />
+    </svg>
+  )
+}
+
+/** Three rising bars — the volume histogram in miniature. */
+function VolumeIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M5 20v-6M12 20V8M19 20v-9" />
+    </svg>
+  )
+}
+
+function GridIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" {...glyph} className={className} aria-hidden="true">
+      <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
+    </svg>
+  )
+}
+
+function FullscreenIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" {...glyph} className={className} aria-hidden="true">
+      <path d="M13 4h7v7M11 20H4v-7M20 4l-7 7M4 20l7-7" />
+    </svg>
+  )
+}
+
 function ledClass(state: string): string {
   if (state === 'live' || state === 'open')
     return 'bg-emerald-500 shadow-[0_0_6px] shadow-emerald-500/70'
   if (state === 'closed' || state === 'error' || state === 'auth failed') return 'bg-rose-500'
   return 'bg-amber-500'
-}
-
-function lotInfoText(v: SymbolView | null, qty: number): string {
-  if (!v) return ''
-  if (v.lots) {
-    const lots = Math.max(1, Math.floor(qty || 1))
-    let t = `${lots} × ${v.lotsize} = ${lots * v.lotsize} qty`
-    if (v.freezeQty > 1 && lots * v.lotsize > v.freezeQty) t += ` ⚠ freeze ${v.freezeQty}`
-    return t
-  }
-  return v.quoteOnly ? 'quote-only (no trading)' : ''
 }
 
 interface Props {
@@ -64,6 +118,19 @@ interface Props {
   wsUrl: string
   /** Grid placement (e.g. `{ gridArea }`) applied to the pane's root. */
   style?: React.CSSProperties
+  /**
+   * Tool armed by the page-level drawing rail. One rail serves every pane, so
+   * each arms the same tool and whichever pane you draw in gets the shape.
+   */
+  sharedTool?: string | null
+  sharedMagnet?: boolean
+  /** This pane became the drawing target (pointer went down inside it). */
+  onFocusPane?(terminal: TradingTerminal | null): void
+  /** Drawing state of this pane, for the shared rail's buttons. */
+  onDrawStats?(stats: DrawStats): void
+  /** Show/hide the page-level rail — the action lives in each pane's menu. */
+  onToggleRail?(): void
+  railVisible?: boolean
 }
 
 /**
@@ -71,11 +138,30 @@ interface Props {
  * timeframe, chart type, product, qty), its own openalgo-charts instance + feeds
  * (via `TradingTerminal`), and its own on-chart order/position lines.
  */
-export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
+export function ChartPane({
+  paneId,
+  apiKey,
+  wsUrl,
+  style,
+  sharedTool,
+  sharedMagnet,
+  onFocusPane,
+  onDrawStats,
+  onToggleRail,
+  railVisible,
+}: Props) {
   const chartRef = useRef<HTMLDivElement>(null)
   const legendRef = useRef<HTMLDivElement>(null)
+  /**
+   * The whole pane — what "full screen chart" expands. Fullscreening only the
+   * plot would take the toolbar off screen with it, and the drawing rail's
+   * flyouts are portalled, so they need a container inside the same element.
+   */
+  const paneRef = useRef<HTMLElement>(null)
   const terminalRef = useRef<TradingTerminal | null>(null)
   const aliveRef = useRef(true)
+  const statsCbRef = useRef(onDrawStats)
+  statsCbRef.current = onDrawStats
   const { mode, appMode } = useThemeStore()
 
   const [ready, setReady] = useState(false)
@@ -86,14 +172,21 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
   const [qty, setQty] = useState(1)
   const [wsState, setWsState] = useState('connecting')
 
-  // symbol search
-  const [query, setQuery] = useState('')
-  const [rows, setRows] = useState<SearchRow[]>([])
+  // symbol search modal (per-pane; opened from the toolbar symbol pill)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [searchSel, setSearchSel] = useState(-1)
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // right-click order menu
+  // drawing + indicator controls (additive; the trading controls are unchanged)
+  const [indicators, setIndicators] = useState<{ id: string; name: string }[]>([])
+  const [catalog, setCatalog] = useState<{ id: string; name: string; category: string }[]>([])
+  const [grid, setGrid] = useState({ vertical: true, horizontal: true })
+  const [fullscreen, setFullscreen] = useState(false)
+  const [gridSub, setGridSub] = useState(false)
+  const [volumeOn, setVolumeOn] = useState(true)
+  const [drawSel, setDrawSel] = useState<DrawSelection | null>(null)
+  const [indSettings, setIndSettings] = useState<IndicatorSettingsRequest | null>(null)
+  const [textReq, setTextReq] = useState<TextRequest | null>(null)
+
+  // right-click menu: order entry, then the view actions
   const [ctx, setCtx] = useState<{ x: number; y: number; items: CtxItem[] } | null>(null)
 
   /* ── boot this pane's terminal once ───────────────────────────────────── */
@@ -119,9 +212,22 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
         if (!aliveRef.current) return
         setSym(view)
         setQty(1)
-        setQuery(view.symbol)
       },
       onLtp: () => {}, // legend overlay + canvas render the live price
+      onDrawChange: (s) => {
+        if (!aliveRef.current) return
+        statsCbRef.current?.(s)
+      },
+      onIndicatorsChange: (list) => aliveRef.current && setIndicators(list),
+      onIndicatorSettings: (req) => aliveRef.current && setIndSettings(req),
+      onDrawSelect: (sel) => aliveRef.current && setDrawSel(sel),
+      onDrawTextEdit: (r) => {
+        if (!aliveRef.current) return
+        // The ref, not the local: `terminal` is still unassigned while this
+        // object literal is being built. Callbacks only fire after construction.
+        const style = terminalRef.current?.drawTextStyle(r.id)
+        if (style) setTextReq({ id: r.id, tool: r.tool, style })
+      },
     }
 
     if (chartRef.current && legendRef.current) {
@@ -139,6 +245,9 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
       })
       terminalRef.current = terminal
       terminal.init()
+      statsCbRef.current?.(terminal.drawStats())
+      setGrid(terminal.gridState())
+      setVolumeOn(terminal.volumeVisible())
     }
 
     return () => {
@@ -148,56 +257,21 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
     }
   }, [paneId, apiKey, wsUrl])
 
+  /* ── follow the page-level drawing rail ───────────────────────────────── */
+  useEffect(() => {
+    if (sharedTool === undefined) return
+    void terminalRef.current?.setDrawTool(sharedTool)
+  }, [sharedTool])
+  useEffect(() => {
+    if (sharedMagnet === undefined) return
+    terminalRef.current?.setMagnet(sharedMagnet)
+  }, [sharedMagnet])
+
   /* ── keep the canvas theme in sync with the app theme ─────────────────── */
   // biome-ignore lint/correctness/useExhaustiveDependencies: mode/appMode are the trigger — the effect re-themes the canvas whenever the app theme changes
   useEffect(() => {
     terminalRef.current?.applyTheme()
   }, [mode, appMode])
-
-  /* ── symbol search (debounced, all exchanges — pick inline like TradingView) */
-  const runSearch = useCallback(async (q: string) => {
-    const t = terminalRef.current
-    if (!t) return
-    const res = await t.search(q)
-    if (!aliveRef.current) return
-    setRows(res)
-    setSearchSel(-1)
-    setSearchOpen(res.length > 0)
-  }, [])
-
-  const onQueryChange = (v: string) => {
-    setQuery(v)
-    if (searchTimer.current) clearTimeout(searchTimer.current)
-    const q = v.trim()
-    if (q.length < 2) {
-      setRows([])
-      setSearchOpen(false)
-      return
-    }
-    searchTimer.current = setTimeout(() => runSearch(q), 220)
-  }
-
-  const pickSymbol = (row: SearchRow) => {
-    setSearchOpen(false)
-    setRows([])
-    terminalRef.current?.loadSymbol(row)
-  }
-
-  const onSearchKey = (e: React.KeyboardEvent) => {
-    if (!rows.length) return
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      setSearchSel((s) => (s + 1) % rows.length)
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      setSearchSel((s) => (s - 1 + rows.length) % rows.length)
-    } else if (e.key === 'Enter') {
-      const pick = rows[searchSel >= 0 ? searchSel : 0]
-      if (pick) pickSymbol(pick)
-    } else if (e.key === 'Escape') {
-      setSearchOpen(false)
-    }
-  }
 
   /* ── toolbar actions ──────────────────────────────────────────────────── */
   const changeInterval = (iv: string) => {
@@ -224,18 +298,23 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
     const t = terminalRef.current
     if (!t || !chartRef.current) return
     const rect = chartRef.current.getBoundingClientRect()
+    // Order rows need a tradeable instrument; the view actions below them do
+    // not, so a quote-only index still gets the menu, just without them.
     const res = t.contextMenuAt(e.clientY - rect.top)
-    if (!res) return // quote-only / no chart: let the native menu (Save image) through
     e.preventDefault()
+    setGridSub(false)
     setCtx({
       x: Math.min(e.clientX, window.innerWidth - 240),
-      y: Math.min(e.clientY, window.innerHeight - 300),
-      items: res.items,
+      y: Math.min(e.clientY, window.innerHeight - 360),
+      items: res ? res.items : [],
     })
   }
   useEffect(() => {
     if (!ctx) return
-    const close = () => setCtx(null)
+    const close = () => {
+      setGridSub(false)
+      setCtx(null)
+    }
     window.addEventListener('click', close)
     window.addEventListener('scroll', close, true)
     return () => {
@@ -244,70 +323,109 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
     }
   }, [ctx])
 
+  /* ── drawing / indicator / view actions (additive) ────────────────────── */
+  const openIndicators = async () => {
+    const t = terminalRef.current
+    if (!t || catalog.length) return
+    try {
+      setCatalog(await t.indicatorCatalog())
+    } catch {
+      showToast.error('could not load the indicator catalogue')
+    }
+  }
+  const toggleGrid = (which: 'vertical' | 'horizontal' | 'both' | 'none') => {
+    const next =
+      which === 'both'
+        ? { vertical: true, horizontal: true }
+        : which === 'none'
+          ? { vertical: false, horizontal: false }
+          : which === 'vertical'
+            ? { vertical: true, horizontal: false }
+            : { vertical: false, horizontal: true }
+    setGrid(next)
+    terminalRef.current?.setGrid(next.vertical, next.horizontal)
+  }
+  const toggleFullscreen = () => {
+    const el = paneRef.current
+    if (!el) return
+    if (document.fullscreenElement) void document.exitFullscreen()
+    else void el.requestFullscreen().catch(() => showToast.error('full screen unavailable'))
+  }
+  // The chart's ResizeObserver handles the geometry; this tracks the flag so the
+  // button reflects state (including Esc-to-exit) and so every menu in the pane
+  // can be portalled inside the fullscreen element while it is active.
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement === paneRef.current)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
+  // Menu is w-56 (224) and the submenu w-36 (144); opening right needs both
+  // plus the gap, so near the right edge it opens left instead.
+  const gridSubLeft = ctx !== null && ctx.x + 224 + 4 + 144 > window.innerWidth
+
+  /** One row of the right-click menu. */
+  const ctxRow =
+    'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground'
+  /** Run a menu action and dismiss the menu. */
+  const run = (fn: () => void) => {
+    fn()
+    setGridSub(false)
+    setCtx(null)
+  }
+
+  /** Portal target for menus: the pane itself in fullscreen, body otherwise. */
+  const menuHost = fullscreen ? paneRef.current : null
+
+  const catalogGroups = catalog.reduce<Record<string, typeof catalog>>((acc, d) => {
+    const list = acc[d.category] ?? []
+    list.push(d)
+    acc[d.category] = list
+    return acc
+  }, {})
+
+  // The product the toggle switches to; with two options that is "the other".
+  const nextProduct = sym
+    ? sym.productOptions[(sym.productOptions.indexOf(sym.product) + 1) % sym.productOptions.length]
+    : ''
+
   const chartTypeDef = CHART_TYPES[chartType] ?? CHART_TYPES.candlestick
 
   return (
     <section
+      ref={paneRef}
       style={style}
       className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-card"
     >
-      {/* Per-pane control row */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b bg-background/60 px-2 py-1.5">
-        {/* Symbol search */}
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
-            onKeyDown={onSearchKey}
-            onFocus={() => rows.length && setSearchOpen(true)}
-            onBlur={() => setTimeout(() => setSearchOpen(false), 150)}
-            placeholder="Search symbol…"
-            className="h-8 w-44 pl-8 text-sm"
-            aria-label="Search symbol"
-          />
-          {searchOpen && rows.length > 0 && (
-            <div className="absolute left-0 top-full z-40 mt-1 max-h-80 w-80 overflow-y-auto rounded-md border bg-popover p-1 shadow-md">
-              {rows.map((r, i) => (
-                <button
-                  type="button"
-                  key={`${r.symbol}:${r.exchange}`}
-                  onMouseDown={(e) => {
-                    e.preventDefault()
-                    pickSymbol(r)
-                  }}
-                  className={cn(
-                    'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm',
-                    i === searchSel ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60'
-                  )}
-                >
-                  <span className="font-medium">{r.symbol}</span>
-                  <span className="flex-1 truncate text-xs text-muted-foreground">
-                    {r.name || ''}
-                  </span>
-                  {Number(r.lotsize) > 1 && (
-                    <span className="text-[10px] text-muted-foreground">
-                      lot {String(r.lotsize)}
-                    </span>
-                  )}
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                    {r.exchange}
-                  </span>
-                </button>
-              ))}
-            </div>
+      {/* Per-pane control row. One line: the row scrolls rather than wrapping,
+          so the view actions stay beside the instrument controls instead of
+          dropping to a second row and eating chart height. */}
+      <div className="flex flex-nowrap items-center gap-1.5 no-scrollbar overflow-x-auto border-b bg-background/60 px-2 py-1.5">
+        {/* Symbol pill — opens the search modal for this pane */}
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 shrink-0 gap-2 font-medium"
+          onClick={() => setSearchOpen(true)}
+          title="Search symbol"
+        >
+          <Search className="h-3.5 w-3.5 opacity-60" />
+          <span className="max-w-[10rem] truncate">{sym?.symbol ?? 'Search symbol'}</span>
+          {sym && (
+            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+              {sym.exchange}
+            </span>
           )}
-        </div>
+        </Button>
 
         {/* Timeframe */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="h-8 min-w-12 gap-1 font-medium">
+            <Button variant="outline" size="sm" className="h-8 min-w-12 shrink-0 gap-1 font-medium">
               {interval || '—'}
               <ChevronDown className="h-3.5 w-3.5 opacity-60" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-64">
+          <DropdownMenuContent container={menuHost} align="start" className="w-64">
             {intervalGroups.map((g) => (
               <div key={g.label} className="px-1 pb-1">
                 <div className="px-1 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -335,12 +453,17 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
         {/* Chart type */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="h-8 gap-1" title={chartTypeDef.label}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 shrink-0 gap-1"
+              title={chartTypeDef.label}
+            >
               <span className="h-4 w-4">{chartTypeIcon(chartTypeDef.iconKey)}</span>
               <ChevronDown className="h-3.5 w-3.5 opacity-60" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-52">
+          <DropdownMenuContent container={menuHost} align="start" className="w-52">
             {CHART_TYPE_GROUPS.map((group, gi) => (
               <div key={group[0].value}>
                 {gi > 0 && <DropdownMenuSeparator />}
@@ -359,28 +482,27 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
           </DropdownMenuContent>
         </DropdownMenu>
 
-        {/* Product (segmented) */}
-        {sym && !sym.quoteOnly && (
-          <div className="flex overflow-hidden rounded-md border">
-            {sym.productOptions.map((p) => (
-              <button
-                type="button"
-                key={p}
-                onClick={() => changeProduct(p)}
-                className={cn(
-                  'px-2.5 py-1 text-xs font-medium transition-colors',
-                  p === sym.product ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
-                )}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
+        {/* Product. Always exactly two options (MIS|CNC for equity, MIS|NRML
+            for derivatives), so a segmented control spends double the width to
+            show one you are not using — this toggles and names the other. */}
+        {sym && !sym.quoteOnly && sym.productOptions.length > 0 && (
+          <button
+            type="button"
+            onClick={() => changeProduct(nextProduct)}
+            title={`Product ${sym.product} — click for ${nextProduct}`}
+            aria-label={`Product ${sym.product}, click for ${nextProduct}`}
+            className="h-8 shrink-0 whitespace-nowrap rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+          >
+            {sym.product}
+          </button>
         )}
 
         {/* Quantity */}
-        <div className="flex items-center gap-1">
-          <label className="text-[11px] text-muted-foreground" htmlFor={`qty-${paneId}`}>
+        <div className="flex shrink-0 items-center gap-1">
+          <label
+            className="whitespace-nowrap text-[11px] text-muted-foreground"
+            htmlFor={`qty-${paneId}`}
+          >
             {sym?.lots ? 'Lots' : 'Qty'}
           </label>
           <Input
@@ -393,27 +515,104 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
           />
         </div>
 
+        {/* Indicators (additive) */}
+        <DropdownMenu onOpenChange={(o) => o && void openIndicators()}>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1" title="Indicators">
+              <IndicatorIcon className="h-4 w-4" />
+              <span className="hidden sm:inline">Indicators</span>
+              {indicators.length > 0 && (
+                <span className="rounded bg-primary/15 px-1 text-[10px] font-medium text-primary">
+                  {indicators.length}
+                </span>
+              )}
+              <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            container={menuHost}
+            align="start"
+            className="max-h-80 w-64 overflow-y-auto"
+          >
+            {indicators.length > 0 && (
+              <>
+                <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  On this chart
+                </div>
+                {indicators.map((i) => (
+                  <DropdownMenuItem
+                    key={i.id}
+                    onSelect={(e) => {
+                      // Settings and remove on one row; the gear must not fall
+                      // through to the row's remove action.
+                      const target = e.target as HTMLElement
+                      if (target.closest('[data-act="settings"]')) {
+                        e.preventDefault()
+                        terminalRef.current?.openIndicatorSettings(i.id)
+                        return
+                      }
+                      terminalRef.current?.removeIndicatorById(i.id)
+                    }}
+                    className="justify-between gap-2 text-sm"
+                  >
+                    {i.name}
+                    <span className="flex items-center gap-2">
+                      <span data-act="settings" className="text-xs text-primary hover:underline">
+                        settings
+                      </span>
+                      <span className="text-xs text-muted-foreground">remove</span>
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+              </>
+            )}
+            {Object.entries(catalogGroups).map(([cat, list]) => (
+              <div key={cat}>
+                <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {cat}
+                </div>
+                {list.map((d) => (
+                  <DropdownMenuItem
+                    key={d.id}
+                    onSelect={() => void terminalRef.current?.addIndicatorById(d.id)}
+                    className="text-sm"
+                  >
+                    {d.name}
+                  </DropdownMenuItem>
+                ))}
+              </div>
+            ))}
+            {catalog.length === 0 && (
+              <div className="px-2 py-3 text-sm text-muted-foreground">Loading…</div>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+
         {/* Right side: connection LED + actions */}
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <span
             className={cn('inline-block h-2.5 w-2.5 rounded-full', ledClass(wsState))}
             title={`WebSocket ${wsState}`}
           />
+          {/* Full screen chart (additive) */}
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
-            onClick={() => terminalRef.current?.resetScale()}
-            title="Fit chart to screen"
-            aria-label="Fit chart to screen"
+            className={cn('h-8 w-8', fullscreen && 'text-primary')}
+            onClick={toggleFullscreen}
+            title={fullscreen ? 'Exit full screen (Esc)' : 'Full screen chart'}
+            aria-label="Toggle full screen chart"
           >
-            <RefreshCw className="h-4 w-4" />
+            <FullscreenIcon className="h-[17px] w-[17px]" />
           </Button>
           <Button
             variant="ghost"
             size="icon"
             className="h-8 w-8"
-            onClick={() => terminalRef.current?.screenshot()}
+            onClick={() => {
+              void terminalRef.current?.screenshot()
+            }}
             title="Save chart screenshot"
             aria-label="Save chart screenshot"
           >
@@ -423,14 +622,40 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
       </div>
 
       {/* Chart area */}
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1 bg-card">
+        <DrawingStyleBar
+          sel={drawSel}
+          onStyle={(patch) => terminalRef.current?.styleSelectedDrawing(patch)}
+          onDelete={() => terminalRef.current?.removeDrawings(false)}
+          onEditText={() => drawSel && terminalRef.current?.requestDrawTextEdit(drawSel.id)}
+        />
+        <DrawingTextDialog
+          req={textReq}
+          onSubmit={(id, value) => terminalRef.current?.applyDrawText(id, value)}
+          onClose={() => setTextReq(null)}
+        />
+        <IndicatorSettingsDialog
+          req={indSettings}
+          onApply={(id, patch) => terminalRef.current?.updateIndicatorSettings(id, patch)}
+          onDefaults={(id) =>
+            terminalRef.current
+              ? terminalRef.current.indicatorDefaultsFor(id)
+              : Promise.resolve(null)
+          }
+          onClose={() => setIndSettings(null)}
+        />
         <div className="pointer-events-none absolute left-3 top-1.5 z-10 flex flex-col gap-0.5">
           <div ref={legendRef} className="text-xs font-medium text-foreground" />
           {sym && lotInfoText(sym, qty) && (
             <span className="text-[10px] text-muted-foreground">{lotInfoText(sym, qty)}</span>
           )}
         </div>
-        <div ref={chartRef} className="absolute inset-0" onContextMenu={onContextMenu} />
+        <div
+          ref={chartRef}
+          className="absolute inset-0"
+          onContextMenu={onContextMenu}
+          onPointerDownCapture={() => onFocusPane?.(terminalRef.current)}
+        />
 
         {!ready && (
           <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
@@ -440,7 +665,7 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
 
         {ctx && (
           <div
-            className="fixed z-50 w-56 overflow-hidden rounded-md border bg-popover p-1 shadow-lg"
+            className="fixed z-50 w-56 rounded-md border bg-popover p-1 shadow-lg"
             style={{ left: ctx.x, top: ctx.y }}
           >
             {ctx.items.map((it) => (
@@ -465,9 +690,101 @@ export function ChartPane({ paneId, apiKey, wsUrl, style }: Props) {
                 {it.label}
               </button>
             ))}
+
+            {/* View actions live here rather than in the toolbar — they are
+                occasional, and the row they used to occupy is chart height. */}
+            {ctx.items.length > 0 && <div className="my-1 h-px bg-border" />}
+            <button
+              type="button"
+              className={ctxRow}
+              onClick={() => run(() => terminalRef.current?.resetScale())}
+            >
+              <RefreshCw className="h-3.5 w-3.5 opacity-70" />
+              Reset chart view
+            </button>
+            {onToggleRail && (
+              <button type="button" className={ctxRow} onClick={() => run(onToggleRail)}>
+                <PencilIcon className="h-3.5 w-3.5 opacity-70" />
+                {railVisible ? 'Hide drawing tools' : 'Show drawing tools'}
+              </button>
+            )}
+            <button
+              type="button"
+              className={ctxRow}
+              onClick={() =>
+                run(() => {
+                  const next = !volumeOn
+                  terminalRef.current?.setVolumeVisible(next)
+                  setVolumeOn(next)
+                })
+              }
+            >
+              <VolumeIcon className="h-3.5 w-3.5 opacity-70" />
+              {volumeOn ? 'Hide volume' : 'Show volume'}
+            </button>
+            <div className="relative" onMouseLeave={() => setGridSub(false)}>
+              <button
+                type="button"
+                className={ctxRow}
+                // Opens on hover, the way a nested menu is expected to. The
+                // click also has to stop propagating: the menu closes itself on
+                // any window click, so clicking Grid was tearing down the very
+                // menu the submenu belongs to.
+                onMouseEnter={() => setGridSub(true)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setGridSub((v) => !v)
+                }}
+                aria-expanded={gridSub}
+              >
+                <GridIcon className="h-3.5 w-3.5 opacity-70" />
+                Grid
+                <ChevronDown className="ml-auto h-3.5 w-3.5 -rotate-90 opacity-60" />
+              </button>
+              {gridSub && (
+                <div
+                  className={cn(
+                    'absolute top-0 w-36 rounded-md border bg-popover p-1 shadow-lg',
+                    gridSubLeft ? 'right-full mr-1' : 'left-full ml-1'
+                  )}
+                >
+                  {(
+                    [
+                      ['both', 'Grid', grid.vertical && grid.horizontal],
+                      ['horizontal', 'Horizontal', !grid.vertical && grid.horizontal],
+                      ['vertical', 'Vertical', grid.vertical && !grid.horizontal],
+                      ['none', 'None', !grid.vertical && !grid.horizontal],
+                    ] as const
+                  ).map(([key, label, active]) => (
+                    <button
+                      type="button"
+                      key={key}
+                      className={ctxRow}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        run(() => toggleGrid(key))
+                      }}
+                    >
+                      <span className="w-3.5 text-xs">{active ? '✓' : ''}</span>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
+
+      <SymbolSearchDialog
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        search={(q, ex, limit) =>
+          terminalRef.current ? terminalRef.current.search(q, ex, limit) : Promise.resolve([])
+        }
+        onPick={(row) => terminalRef.current?.loadSymbol(row)}
+        initialQuery={sym?.symbol}
+      />
     </section>
   )
 }
