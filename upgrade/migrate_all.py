@@ -86,6 +86,11 @@ MIGRATIONS = [
     ("migrate_historify_drop_indexes.py", "Historify Unused Index Removal (#1779)"),
     ("migrate_watchlist.py", "Charting Terminal Watchlists"),
     ("migrate_strategy_module.py", "Strategy Module (multi-leg options + RMS)"),
+    ("migrate_strategy_universe_tab.py", "Strategy Module Universe Tab Normalization"),
+    ("migrate_agent.py", "Agent Module (LLM chat and chart surfaces)"),
+    ("migrate_agent_voice.py", "Agent Voice Surface Settings"),
+    ("migrate_agent_voice_phrase_removal.py", "Agent Voice Approval Phrase Removal"),
+    ("migrate_alert_log.py", "Chart Alert Log (/trading alerts history)"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,
@@ -93,7 +98,7 @@ MIGRATIONS = [
 # required schema migrations are listed explicitly: their failure must reach
 # this runner's summary and process exit code instead of being reported as a
 # successful warning.
-REQUIRED_MIGRATIONS = frozenset({"migrate_strategy_module.py"})
+REQUIRED_MIGRATIONS = frozenset({"migrate_strategy_module.py", "migrate_strategy_universe_tab.py"})
 
 
 def run_migration(script_name, description):
