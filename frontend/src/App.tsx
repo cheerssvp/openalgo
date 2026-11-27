@@ -56,6 +56,8 @@ const PnLTracker = lazy(() => import('@/pages/PnLTracker'))
 // Sandbox & Analyzer
 const Sandbox = lazy(() => import('@/pages/Sandbox'))
 const SandboxPnL = lazy(() => import('@/pages/SandboxPnL'))
+const SandboxCommissions = lazy(() => import('@/pages/SandboxCommissions'))
+const SandboxCalculator = lazy(() => import('@/pages/SandboxCalculator'))
 const Analyzer = lazy(() => import('@/pages/Analyzer'))
 const WebSocketTest = lazy(() => import('@/pages/WebSocketTest'))
 const WebSocketOrder = lazy(() => import('@/pages/WebSocketOrder'))
@@ -148,6 +150,10 @@ const TelegramAnalytics = lazy(() => import('@/pages/telegram/TelegramAnalytics'
 // WhatsApp pages
 const WhatsAppIndex = lazy(() => import('@/pages/whatsapp/WhatsAppIndex'))
 
+// Alert channels: every channel on /alerts, Slack and Discord setup
+const AlertsIndex = lazy(() => import('@/pages/alerts/AlertsIndex'))
+const WebhookChannelSetup = lazy(() => import('@/pages/alerts/WebhookChannelSetup'))
+
 // Logs & Monitoring pages
 const LogsIndex = lazy(() => import('@/pages/LogsIndex'))
 const LiveLogs = lazy(() => import('@/pages/Logs'))
@@ -222,6 +228,8 @@ function App() {
                 {/* Phase 4: Sandbox & Analyzer */}
                 <Route path="/sandbox" element={<Sandbox />} />
                 <Route path="/sandbox/mypnl" element={<SandboxPnL />} />
+                <Route path="/sandbox/commissions" element={<SandboxCommissions />} />
+                <Route path="/sandbox/calculator" element={<SandboxCalculator />} />
                 <Route path="/analyzer" element={<Analyzer />} />
                 <Route path="/tools" element={<Tools />} />
                 <Route path="/scalping" element={<Scalping />} />
@@ -296,6 +304,9 @@ function App() {
                 <Route path="/telegram/users" element={<TelegramUsers />} />
                 <Route path="/telegram/analytics" element={<TelegramAnalytics />} />
                 <Route path="/whatsapp" element={<WhatsAppIndex />} />
+                <Route path="/alerts" element={<AlertsIndex />} />
+                <Route path="/slack" element={<WebhookChannelSetup channel="slack" />} />
+                <Route path="/discord" element={<WebhookChannelSetup channel="discord" />} />
                 {/* Phase 7: Logs & Monitoring */}
                 <Route path="/logs" element={<LogsIndex />} />
                 <Route path="/logs/live" element={<LiveLogs />} />

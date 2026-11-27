@@ -498,6 +498,18 @@ def react_sandbox_mypnl():
     return serve_react_app()
 
 
+# Sandbox brokerage plan and transaction cost report
+@react_bp.route("/sandbox/commissions", strict_slashes=False)
+def react_sandbox_commissions():
+    return serve_react_app()
+
+
+# Brokerage calculator
+@react_bp.route("/sandbox/calculator", strict_slashes=False)
+def react_sandbox_calculator():
+    return serve_react_app()
+
+
 # API Request Analyzer
 @react_bp.route("/analyzer")
 def react_analyzer():
@@ -666,6 +678,25 @@ def react_telegram_analytics():
 # root route, so the bare path would otherwise 404.
 @react_bp.route("/whatsapp", strict_slashes=False)
 def react_whatsapp_index():
+    return serve_react_app()
+
+
+# Alerts - every alert channel on one page. alerts_bp (the chart's alert log)
+# and alert_channels_bp share the "/alerts" prefix but neither registers the
+# bare path, so the page is served here.
+@react_bp.route("/alerts", strict_slashes=False)
+def react_alerts_index():
+    return serve_react_app()
+
+
+# Slack and Discord alert setup (webhook channels).
+@react_bp.route("/slack", strict_slashes=False)
+def react_slack_alerts():
+    return serve_react_app()
+
+
+@react_bp.route("/discord", strict_slashes=False)
+def react_discord_alerts():
     return serve_react_app()
 
 
