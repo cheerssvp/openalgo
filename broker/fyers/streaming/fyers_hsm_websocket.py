@@ -618,6 +618,27 @@ class FyersHSMWebSocket:
                 if value != -2147483648 and index < len(self.INDEX_FIELDS):
                     index_data[self.INDEX_FIELDS[index]] = value
 
+            # An index snapshot ends with the same trailer as a scrip snapshot
+            # (as the official fyers_apiv3 SDK reads it): 2 skipped bytes,
+            # multiplier, precision, then exchange / exchange_token / symbol
+            # strings. Not consuming it left the offset inside the trailer, so
+            # the next byte read as a data type was 0 ("Unknown data type: 0,
+            # skipping") and every snapshot after the index in the same frame
+            # was dropped. Updates for a topic with no snapshot are skipped, so
+            # those options never ticked: index LTP streamed, options did not.
+            offset += 2
+            if offset + 3 <= len(data):
+                index_data["multiplier"] = struct.unpack(">H", data[offset : offset + 2])[0]
+                offset += 2
+                index_data["precision"] = struct.unpack("B", data[offset : offset + 1])[0]
+                offset += 1
+                # The strings ("nse_cm", "Nifty 50", "Nifty 50") are skipped, not
+                # stored: the index keeps the symbol/token fields it had before.
+                for _ in range(3):
+                    if offset + 1 > len(data):
+                        break
+                    offset += 1 + struct.unpack("B", data[offset : offset + 1])[0]
+
             # Add original symbol mapping and HSM token
             if topic_name in self.symbol_mappings:
                 index_data["original_symbol"] = self.symbol_mappings[topic_name]
