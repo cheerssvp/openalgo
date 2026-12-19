@@ -56,7 +56,10 @@ _GENERIC_BANNERS = {
     "saved_keys": "Login signs you in with one click using the keys you saved.",
 }
 
-#: broker -> name, sign_in, fields, banner, redirect_hint
+#: broker -> name, sign_in, fields, banner, redirect_hint, and for a broker
+#: whose API limits depend on the trader's plan, rate_plans (id, label, hint),
+#: the default (stricter) plan first. The plan chosen is saved in
+#: database.broker_keys_db and read by the broker's rate limiter.
 GUIDES = {
     "aliceblue": {
         "name": "Alice Blue",
@@ -185,6 +188,29 @@ GUIDES = {
         "banner": "Login with Definedge opens a short form in OpenAlgo and sends a "
         "one-time code to your registered mobile or email. Enter that OTP to "
         "sign in.",
+        "redirect_hint": "",
+    },
+    "coindcx": {
+        "name": "CoinDCX",
+        "sign_in": "saved_keys",
+        "fields": (
+            {
+                "hint": "An API key from your CoinDCX account (Settings > API Dashboard).",
+                "key": "api_key",
+                "label": "API Key",
+                "required": True,
+                "secret": False,
+            },
+            {
+                "hint": "The secret of that API key.",
+                "key": "api_secret",
+                "label": "API Secret",
+                "required": True,
+                "secret": True,
+            },
+        ),
+        "banner": "Login with CoinDCX signs you in with one click using the "
+        "API key and secret you saved; there is nothing to type.",
         "redirect_hint": "",
     },
     "deltaexchange": {
@@ -388,8 +414,24 @@ GUIDES = {
             },
         ),
         "banner": "Login with Fyers takes you to Fyers' login page. Log in there and Fyers "
-        "sends you back to OpenAlgo.",
+        "sends you back to OpenAlgo. Fyers sets its API limits by plan: choose Prime "
+        "below only if your Fyers account has a FYERS Prime subscription.",
         "redirect_hint": "Register this exact address as the redirect URL in your broker app.",
+        "rate_plans": (
+            {
+                "id": "standard",
+                "label": "Standard",
+                "hint": "Market data: 5 requests a second, 50 a minute, 5,000 a day. Orders "
+                "and account: 10 a second, 200 a minute, 100,000 a day.",
+            },
+            {
+                "id": "prime",
+                "label": "Prime",
+                "hint": "Market data: 10 requests a second, 500 a minute, 500,000 a day. "
+                "Orders and account: 10 a second, 500 a minute, 500,000 a day. Choose it "
+                "only if your Fyers API subscription is Prime.",
+            },
+        ),
     },
     "groww": {
         "name": "Groww",
@@ -795,15 +837,21 @@ GUIDES = {
     },
     "rmoney": {
         "name": "RMoney",
-        "sign_in": "redirect",
+        "sign_in": "saved_keys",
         "fields": (
             {
-                "hint": "The Interactive API app key from your RMoney XTS account. "
-                "RMoney needs no Interactive secret.",
+                "hint": "The Interactive API app key from your RMoney XTS account.",
                 "key": "api_key",
                 "label": "Interactive App Key",
                 "required": True,
                 "secret": False,
+            },
+            {
+                "hint": "The Interactive API secret key from your RMoney XTS account.",
+                "key": "api_secret",
+                "label": "Interactive Secret Key",
+                "required": True,
+                "secret": True,
             },
             {
                 "hint": "The Market Data API app key from the same XTS account. Quotes "
@@ -821,11 +869,9 @@ GUIDES = {
                 "secret": True,
             },
         ),
-        "banner": "Login with RMoney takes you to RMoney's login page. Log in there and "
-        "RMoney sends you back to OpenAlgo; your Market Data keys are then used "
-        "for quotes and the live feed.",
-        "redirect_hint": "OpenAlgo sends this address with each login. If your broker app "
-        "asks for a redirect URL, register this exact address.",
+        "banner": "Login with RMoney signs you in with one click using your saved "
+        "Interactive and Market Data keys.",
+        "redirect_hint": "",
     },
     "rupeezy": {
         "name": "Rupeezy",
@@ -1103,6 +1149,11 @@ def guide(broker):
         "banner": _GENERIC_BANNERS[sign_in],
         "redirect_hint": REDIRECT_REGISTER if sign_in == "redirect" else "",
     }
+
+
+def rate_plans(broker):
+    """The API plans a broker offers, the default first; empty for most brokers."""
+    return GUIDES.get(broker, {}).get("rate_plans", ())
 
 
 def uses_redirect_url(broker):
