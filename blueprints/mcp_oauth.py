@@ -140,19 +140,28 @@ def _supported_scopes() -> list[str]:
     return usable_scopes([SCOPE_READ_MARKET, SCOPE_READ_ACCOUNT, SCOPE_WRITE_ORDERS])
 
 
+def _origin(uri: str) -> tuple[str, str] | None:
+    """Scheme and full network location of a URI; None when it has no usable one.
+
+    The whole netloc, not the parsed hostname: Python reads the host of
+    ``https://evil.example\\@claude.ai`` as claude.ai, a browser opens
+    evil.example. Such a netloc equals no configured origin.
+    """
+    try:
+        parts = urlparse(uri.strip())
+    except ValueError:
+        return None
+    return (parts.scheme.lower(), parts.netloc.lower()) if parts.scheme and parts.netloc else None
+
+
 def _is_trusted_client(redirect_uris: list[str]) -> bool:
-    """Auto-approve clients whose redirect URIs all come from trusted origins (MCP_HTTP_CORS_ORIGINS)."""
-    trusted = {
-        u.strip().rstrip("/")
-        for u in os.getenv("MCP_HTTP_CORS_ORIGINS", "").split(",")
-        if u.strip()
-    }
-    if not trusted:
-        return False
-    return all(
-        any(uri.startswith(origin) for origin in trusted)
-        for uri in redirect_uris
-    )
+    """Whether every redirect URI is on an origin listed in MCP_HTTP_CORS_ORIGINS.
+
+    Such a client is approved at registration. Origins are compared whole: a
+    prefix match would also approve ``https://claude.ai.evil.example``.
+    """
+    trusted = {_origin(u) for u in os.getenv("MCP_HTTP_CORS_ORIGINS", "").split(",")} - {None}
+    return bool(redirect_uris) and all(_origin(uri) in trusted for uri in redirect_uris)
 
 
 def _oauth_error(error_code: str, description: str, status: int):
