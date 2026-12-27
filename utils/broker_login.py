@@ -104,7 +104,7 @@ class BrokerLoginRefused(Exception):
 def _open_login(broker):
     """Record a new pending login for this browser and return its state."""
     nonce = secrets.token_urlsafe(32)
-    state = secrets.token_urlsafe(24)
+    state = secrets.token_hex(24)  # hex-only: Fyers WAF 403s any URL containing "ssh"
     if not record_login_state(broker, nonce, state):
         raise BrokerLoginRefused(broker)
     # The state is the browser's own: it is handed to the broker on the
